@@ -7,7 +7,7 @@ ports, or replace a running service.
 
 | Tool                                                | Purpose                                               | Prerequisites                                   |
 | --------------------------------------------------- | ----------------------------------------------------- | ----------------------------------------------- |
-| [portal](packages/portal/README.md)                 | PIN-protected, thread-owned web previews              | Your HTTPS wildcard ingress/domain              |
+| [portal](packages/portal/README.md)                 | PIN-protected, thread-owned web previews              | Cloudflare tunnel (cloudflared) or your own wildcard HTTPS ingress |
 | [paint](packages/paint/README.md)                   | Native Codex image generation                         | Full Codex bundle and eligible ChatGPT login    |
 | [tunnel](packages/tunnel/README.md)                 | Loopback SSH forwards between devices                 | Existing SSH access and trusted host keys       |
 | [tools](packages/tools/README.md)                   | Install, check, update, and uninstall this collection | Git, npm; explicit updates only                 |
