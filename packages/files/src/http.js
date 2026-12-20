@@ -21,14 +21,22 @@ export class Client {
     } = {},
     consume = readJson,
   ) {
-    // Paths are constructed locally, never obtained from a server or a user URL.
+    // Paths are constructed locally or validated upload capabilities (/u/).
     const url = new URL(path, this.server);
     requireValue(
-      url.origin === this.server && path.startsWith("/api/"),
+      url.origin === this.server &&
+        (path.startsWith("/api/") || path.startsWith("/u/")),
       "Refusing an off-origin request.",
     );
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), Math.max(1, timeout));
+    // The timeout measures inactivity: streamed bodies reset it on every chunk,
+    // so large transfers run as long as bytes keep moving.
+    let timer;
+    const touch = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => controller.abort(), Math.max(1, timeout));
+    };
+    touch();
     const signal = AbortSignal.any([this.signal, controller.signal]);
     const requestHeaders = {
       ...headers,
@@ -40,7 +48,7 @@ export class Client {
     if (json !== undefined) {
       requestHeaders["content-type"] = "application/json";
       body = JSON.stringify(json);
-    }
+    } else if (body && typeof body !== "string") body = touching(body, touch);
     let response;
     try {
       response = await fetch(url, {
@@ -55,11 +63,12 @@ export class Client {
         response.status < 300 || response.status >= 400,
         "Service redirects are not allowed.",
       );
-      requireValue(
-        statuses.includes(response.status),
-        `Service request failed (HTTP ${response.status}).`,
-      );
-      return await consume(response, signal);
+      if (!statuses.includes(response.status))
+        throw Object.assign(
+          new FilesError(`Service request failed (HTTP ${response.status}).`),
+          { status: response.status },
+        );
+      return await consume(response, signal, touch);
     } catch (error) {
       if (this.signal.aborted) throw new FilesError("Cancelled.");
       if (controller.signal.aborted)
@@ -74,6 +83,13 @@ export class Client {
       if (response?.body && !response.body.locked)
         await response.body.cancel().catch(() => {});
     }
+  }
+}
+
+async function* touching(source, touch) {
+  for await (const chunk of source) {
+    touch();
+    yield chunk;
   }
 }
 

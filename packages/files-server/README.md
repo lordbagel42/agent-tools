@@ -154,16 +154,19 @@ operator database action, not a public endpoint provided by this version.
   an exact Content-Length and SHA-256; the Worker streams through a fixed-length
   pipe and R2 verifies the checksum. Metadata becomes downloadable only after
   successful verification. Failed/interrupted uploads are not published.
-- Larger files, up to **100 GiB**, upload in parts. `POST /api/uploads` with
-  JSON `{ name, size, sha256, retentionSeconds?, public? }` returns an
-  `uploadUrl`, `partSize` (64 MiB) and `partCount`. `PUT <uploadUrl>/<n>` each
+- Larger files upload in parts. `POST /api/uploads` with JSON
+  `{ name, size, sha256, retentionSeconds?, public? }` returns an `uploadUrl`,
+  `partSize` and `partCount`. Parts are 64 MiB, growing for files over 625 GiB to
+  stay within R2's 10,000 parts. Each part must fit in one request, which
+  Cloudflare limits to 100 MB, so the largest file is about 927 GiB. `PUT <uploadUrl>/<n>` each
   part `n` (1-based, exact `Content-Length`, every part `partSize` bytes except
   the last; parts may be retried or sent in parallel), then
   `POST <uploadUrl>/complete` returns the file and, when `public` was set, its
   public link. The upload URL is a 256-bit capability for that one pending
   upload, usable without other credentials, so tools such as curl can send
   parts; only its hash is stored. It stops working on completion or after
-  24 hours, when cleanup aborts the unfinished upload. The server checks every
+  six days, when cleanup aborts the unfinished upload (R2 aborts unfinished
+  uploads after seven). The server checks every
   part's length but does not re-hash the assembled file: the declared SHA-256
   is served with downloads for clients to verify.
 - Retention is 60 seconds to 30 days, default **24 hours**, starting on successful

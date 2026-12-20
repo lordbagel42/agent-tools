@@ -1,7 +1,8 @@
 import { isIP } from "node:net";
 
 export class FilesError extends Error {}
-export const MAX_SIZE = 50 * 1024 * 1024;
+// Larger files upload in parts; the service accepts one request up to this size.
+export const SINGLE_UPLOAD_MAX = 50 * 1024 * 1024;
 export const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HASH = /^[0-9a-f]{64}$/;
@@ -69,7 +70,6 @@ export function fileMetadata(value, id) {
   requireValue(
     Number.isSafeInteger(value.size) &&
       value.size >= 0 &&
-      value.size <= MAX_SIZE &&
       HASH.test(value.sha256),
   );
   requireValue(

@@ -49,7 +49,8 @@ files logout
   It does not automatically fetch subsequent pages.
 - Expiry accepts integer seconds or the suffixes `s`, `m`, `h`, `d`: for example
   `60`, `90s`, `30m`, `24h`, `7d`. The range is 60 seconds to 30 days inclusive;
-  default is 24 hours. The v1 maximum file size is **50 MiB**, also server-enforced.
+  default is 24 hours. The CLI has **no file size limit** of its own; see
+  [limits](#transfer-integrity-and-limits) for the service's.
 - File identifiers must be UUIDs, not URLs. Without `--output`, download saves
   into the current directory under the remote name made safe: path separators
   become `_`, control and bidirectional characters are removed, leading dots
@@ -138,10 +139,21 @@ Login replacement does not revoke an older session automatically.
 ## Transfer integrity and limits
 
 Uploads read a regular, non-symlink source file twice using bounded buffers: first
-to hash it, then to stream it with its actual `Content-Length`, percent-encoded
-basename, SHA-256, and retention. The second pass is also hashed. Size, inode and
-timestamp changes cause failure; the service must independently verify the size
-and checksum before storing the file. Do not edit source files during transfer.
+to hash it, then to send it. Files up to 50 MiB go in one request with their
+actual `Content-Length`, percent-encoded basename, SHA-256, and retention; that
+second pass is also hashed and the service verifies the checksum before storing
+the file. Larger files go through the service's multipart upload: four parts at
+a time, each retried up to five times with backoff, then one completion request.
+On a terminal, progress goes to stderr. The service checks each part's length but
+not the assembled file's checksum, so the final file is checked against the
+source's size, inode and timestamps; downloads verify the SHA-256. Size, inode
+and timestamp changes cause failure. Do not edit source files during transfer.
+An interrupted multipart upload cannot be resumed; run the upload again.
+
+The deployed service, not the CLI, sets the largest file. The bundled server
+accepts files up to about 927 GiB: R2 allows 10,000 parts per upload, and
+Cloudflare limits each request to 100 MB. A multipart upload must finish within
+six days.
 
 Downloads first obtain authenticated metadata, then stream content into a random,
 exclusive `0600` temporary file in the destination parent. They verify content
@@ -152,11 +164,12 @@ concurrent winners are never overwritten. Failure cleanup checks file identity
 and never removes the requested output. The destination filesystem must support
 hard links; there is no unsafe overwrite fallback. Parent directories must exist.
 
-API requests have a 30-second total timeout, transfers a five-minute timeout.
+API requests time out after 30 seconds. Transfers and upload parts time out after
+two minutes without progress, so large transfers run as long as bytes move.
 Device login waits at least the server's polling interval, adds five seconds after
 `slow_down`, and backs off on connection/time-out failures. The complete login is
-bounded by device expiry and a 15-minute cap. Mutating transfer requests are not
-retried automatically: a lost response or cancellation can leave a completed
+bounded by device expiry and a 15-minute cap. Single-request uploads and deletes
+are not retried automatically: a lost response or cancellation can leave a completed
 server-side operation. Check `files list` before repeating an upload or deletion.
 
 **This is not end-to-end encryption.** TLS protects transport; the service and its

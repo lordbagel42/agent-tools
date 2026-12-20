@@ -109,11 +109,20 @@ export async function upload(request: Request, env: Env, ownerId: string) {
   }
 }
 
-// Large files upload in fixed-size parts, each its own request, so no single
-// request approaches Cloudflare's body limit. R2 requires equal parts except the last.
+// Large files upload in parts, each its own request. R2 requires equal parts
+// except the last and allows 10,000 of them, so parts grow past 64 MiB for files
+// over 625 GiB. Each part must stay under Cloudflare's 100 MB request body limit,
+// which caps a file near 927 GiB.
 export const PART_SIZE = 64 * 1024 * 1024;
-const MAX_UPLOAD = 100 * 1024 * 1024 * 1024;
-const UPLOAD_WINDOW = 86400000;
+const MAX_PART = 95 * 1024 * 1024;
+const MAX_PARTS = 10000;
+// Under R2's default rule that aborts multipart uploads after seven days.
+const UPLOAD_WINDOW = 6 * 86400000;
+
+export function partSizeFor(size: number) {
+  const mib = 1024 * 1024;
+  return Math.max(PART_SIZE, Math.ceil(size / MAX_PARTS / mib) * mib);
+}
 
 interface UploadRecord extends FileRecord {
   uploadId: string;
@@ -137,12 +146,14 @@ export async function createUpload(
     return problem(400, "Expected a JSON body");
   }
   const { size, sha256, retentionSeconds = 86400, public: share } = input;
-  if (
-    !Number.isSafeInteger(size) ||
-    (size as number) < 1 ||
-    (size as number) > MAX_UPLOAD
-  )
-    return problem(413, "Size must be 1 byte to 100 GiB");
+  if (!Number.isSafeInteger(size) || (size as number) < 1)
+    return problem(400, "Size must be a positive integer");
+  const partSize = partSizeFor(size as number);
+  if (partSize > MAX_PART)
+    return problem(
+      413,
+      "Files over about 927 GiB exceed Cloudflare's request and R2 part limits",
+    );
   if (
     typeof sha256 !== "string" ||
     !/^[a-f0-9]{64}$/.test(sha256) ||
@@ -175,7 +186,7 @@ export async function createUpload(
       id,
       await tokenHash(token),
       multipart.uploadId,
-      PART_SIZE,
+      partSize,
       retentionSeconds,
       share ? 1 : 0,
     ),
@@ -184,8 +195,8 @@ export async function createUpload(
     {
       id,
       uploadUrl: `${env.PUBLIC_ORIGIN}/u/${token}`,
-      partSize: PART_SIZE,
-      partCount: partCount({ size: size as number, partSize: PART_SIZE }),
+      partSize,
+      partCount: partCount({ size: size as number, partSize }),
       expiresAt,
     },
     { status: 201 },

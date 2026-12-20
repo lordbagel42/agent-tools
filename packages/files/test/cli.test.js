@@ -9,7 +9,6 @@ import {
   lstat,
   mkdir,
   mkdtemp,
-  open,
   readFile,
   readdir,
   realpath,
@@ -816,14 +815,64 @@ test("zero-byte files and all documented retention units work", async (t) => {
   }
 });
 
-test("oversize, nonregular and symlink uploads fail before sending any file", async (t) => {
+test("files over 50 MiB upload in parts, retrying a failed part, then complete", async (t) => {
+  const MiB = 1024 * 1024;
+  const content = Buffer.alloc(50 * MiB + 1).map((_, i) => i % 251);
+  const digest = createHash("sha256").update(content).digest("hex");
+  const token = "T".repeat(43);
+  const received = new Map();
+  let failedOnce = false;
+  let created;
+  const f = await fixture(t, async ({ req, body, json, origin }) => {
+    const reply = (data, status) => (json(data, status), true);
+    if (req.url === "/api/uploads" && req.method === "POST") {
+      created = JSON.parse(body);
+      return reply(
+        { uploadUrl: `${origin}/u/${token}`, partSize: 20 * MiB, partCount: 3 },
+        201,
+      );
+    }
+    const part = new RegExp(`^/u/${token}/(\\d)$`).exec(req.url);
+    if (part && req.method === "PUT") {
+      if (part[1] === "2" && !failedOnce) {
+        failedOnce = true;
+        return reply({ error: "interrupted" }, 400);
+      }
+      received.set(Number(part[1]), body);
+      return reply({ part: Number(part[1]), size: body.length });
+    }
+    if (req.url === `/u/${token}/complete` && req.method === "POST")
+      return reply(
+        { file: { ...metadata, size: content.length, sha256: digest } },
+        201,
+      );
+    return false;
+  });
+  await f.seed();
+  const path = join(f.root, "large");
+  await writeFile(path, content);
+  const result = await f.run(["upload", path, "--expires", "1h"]);
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).file.size, content.length);
+  assert.deepEqual(created, {
+    name: "large",
+    size: content.length,
+    sha256: digest,
+    retentionSeconds: 3600,
+  });
+  assert.deepEqual([...received.keys()].sort(), [1, 2, 3]);
+  assert.deepEqual(
+    Buffer.concat([1, 2, 3].map((part) => received.get(part))),
+    content,
+  );
+  assert.ok(failedOnce);
+});
+
+test("nonregular and symlink uploads fail before sending any file", async (t) => {
   const f = await fixture(t);
   await f.seed();
   const path = join(f.root, "large");
-  const handle = await open(path, "w");
-  await handle.truncate(50 * 1024 * 1024 + 1);
-  await handle.close();
-  failure(await f.run(["upload", path]), /50 MiB/);
+  await writeFile(path, "x");
   failure(await f.run(["upload", f.root]), /regular file/);
   await symlink(path, join(f.root, "alias"));
   failure(await f.run(["upload", join(f.root, "alias")]));

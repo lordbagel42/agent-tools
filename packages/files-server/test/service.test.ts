@@ -696,7 +696,18 @@ it("uploads large files in parts through a capability URL and publishes a public
     401,
   );
   expect((await start({ size: bytes.length, sha256: "x" })).status).toBe(400);
-  expect((await start({ size: 0, sha256: digest })).status).toBe(413);
+  expect((await start({ size: 0, sha256: digest })).status).toBe(400);
+  // Parts grow to stay within R2's 10,000-part limit, up to the largest part
+  // Cloudflare accepts in one request.
+  const mib = 1024 * 1024;
+  const largest = await start({ size: 950000 * mib, sha256: digest });
+  expect(await largest.json()).toMatchObject({
+    partSize: 95 * mib,
+    partCount: 10000,
+  });
+  expect((await start({ size: 950000 * mib + 1, sha256: digest })).status).toBe(
+    413,
+  );
 
   const created = await start({
     name: "dir/big build.bin",
