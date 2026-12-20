@@ -61,7 +61,7 @@ files list
 files list --cursor 'cursor-from-previous-response'
 files download 1b5b1b96-9572-4fb4-af3a-b08fae1c81c7   # saves ./report.pdf
 files download 1b5b1b96-9572-4fb4-af3a-b08fae1c81c7 --output ./received.pdf
-files upload ./report.pdf --public   # also prints a public link
+files upload ./report.pdf --private  # no public link
 files share 1b5b1b96-9572-4fb4-af3a-b08fae1c81c7
 files unshare 1b5b1b96-9572-4fb4-af3a-b08fae1c81c7
 files delete 1b5b1b96-9572-4fb4-af3a-b08fae1c81c7
@@ -92,13 +92,16 @@ files logout
   and dashes become `_` (so `.git`, `..` or `-rf` cannot appear), and names are capped at 255
   bytes. An empty result becomes `file-<id>`. Existing files are never
   overwritten in either mode; the command fails instead.
-- `upload --public` and `share ID` emit a public link (`{ "url": ... }`) that
+- `upload` and `share ID` emit a public link (`{ "url": ... }`) that
   anyone can download without credentials in a browser, or with `curl -fOJ <url>`
   (curl saves an ASCII-safe form of the name; browsers keep the full name).
   Links are 256-bit capabilities: treat them like passwords. They stop working
   when the file expires or is deleted, or after `unshare ID`, which revokes every
   link for that file. Each `share` creates an additional link; the service stores
   only link hashes, so a lost link cannot be shown again, only replaced.
+  Uploads are public by default; `upload --private` creates no link (`--public`
+  is still accepted). Against a service without links, a default upload stores
+  the file and then fails with its ID; use `--private` there.
 - Exit codes: 0 for success, 1 for errors, 130 for SIGINT, 143 for SIGTERM.
   Commands report errors without printing remote error bodies or native exception
   messages containing user paths. JSON escapes terminal controls.

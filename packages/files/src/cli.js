@@ -22,7 +22,7 @@ const DEFAULT_SERVER = "https://files.raygen.dev";
 
 const help = `files login [--server ORIGIN] [--allow-http]
 files status
-files upload PATH [--expires 24h] [--public]
+files upload PATH [--expires 24h] [--private]
 files download ID [--output PATH]
 files list [--cursor CURSOR]
 files share ID
@@ -44,17 +44,22 @@ For unattended use, set FILES_TOKEN and FILES_SERVER through your secret manager
 They override saved login without writing state; login/logout require them unset.
 Environment authentication requires HTTPS, including during development.
 Download saves to --output, or to the file's sanitized original name in the
-current directory; it never overwrites. --public and share print a link anyone
+current directory; it never overwrites. upload and share print a link anyone
 can download without credentials until the file expires or is deleted, or
-until unshare revokes all of its links. Treat each link like a password.
-Transfer output is JSON; errors and login instructions go to stderr.`;
+until unshare revokes all of its links. Treat each link like a password;
+upload --private skips it. Errors and login instructions go to stderr.`;
 
 function argumentsFor(argv) {
   const [action, ...args] = argv;
   const definitions = {
     login: { server: { type: "string" }, "allow-http": { type: "boolean" } },
     status: {},
-    upload: { expires: { type: "string" }, public: { type: "boolean" } },
+    // --public is the default; it stays accepted for older scripts.
+    upload: {
+      expires: { type: "string" },
+      public: { type: "boolean" },
+      private: { type: "boolean" },
+    },
     download: { output: { type: "string" } },
     list: { cursor: { type: "string" } },
     delete: {},
@@ -100,8 +105,13 @@ function argumentsFor(argv) {
       parsed.values.server ?? DEFAULT_SERVER,
       parsed.values["allow-http"],
     );
-  if (action === "upload")
+  if (action === "upload") {
     parsed.values.expires = retention(parsed.values.expires);
+    requireValue(
+      !(parsed.values.public && parsed.values.private),
+      "Choose --public or --private, not both.",
+    );
+  }
   if (action === "list")
     requireValue(
       parsed.values.cursor === undefined ||
@@ -174,7 +184,7 @@ async function main(argv, signal, secrets, output) {
       client,
       positional,
       values.expires,
-      values.public === true,
+      values.private !== true,
       signal,
     );
   if (action === "download")

@@ -243,7 +243,7 @@ export async function upload(client, path, expires, share, signal) {
     if (!share) return { file };
     requireValue(
       response?.url !== undefined,
-      `Uploaded ${file.id}, but the service returned no public link; it may not support sharing.`,
+      `Uploaded ${file.id}, but the service returned no public link; it may not support sharing. Use --private.`,
     );
     try {
       return { file, url: publicUrl(response.url, client.server) };

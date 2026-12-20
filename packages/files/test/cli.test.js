@@ -410,7 +410,7 @@ test("remote names cannot escape, hide, or overflow the download directory", asy
   assert.match(long, /^雪+\.gz$/);
 });
 
-test("share, unshare and upload --public return only same-origin public links", async (t) => {
+test("share, unshare and default uploads return only same-origin public links", async (t) => {
   const f = await fixture(t);
   await f.seed();
   const path = join(f.root, "a.txt");
@@ -421,11 +421,17 @@ test("share, unshare and upload --public return only same-origin public links", 
     expiresAt: 5,
   });
   assert.deepEqual(success(await f.run(["unshare", ID])), { unshared: true });
-  const uploaded = success(await f.run(["upload", path, "--public"]));
+  const uploaded = success(await f.run(["upload", path]));
   assert.equal(uploaded.url, link);
   assert.equal(f.requests.at(-1).headers["x-file-public"], "1");
-  success(await f.run(["upload", path]));
+  success(await f.run(["upload", path, "--public"]));
+  assert.equal(f.requests.at(-1).headers["x-file-public"], "1");
+  const unlinked = success(await f.run(["upload", path, "--private"]));
+  assert.equal(unlinked.url, undefined);
   assert.equal(f.requests.at(-1).headers["x-file-public"], undefined);
+  const sent = f.requests.length;
+  failure(await f.run(["upload", path, "--public", "--private"]), /not both/);
+  assert.equal(f.requests.length, sent);
   const old = await fixture(t, ({ req, json }) =>
     req.method === "POST"
       ? (json({ file: { ...metadata, name: "a.txt" } }, 201), true)
@@ -433,7 +439,7 @@ test("share, unshare and upload --public return only same-origin public links", 
   );
   await old.seed();
   failure(
-    await old.run(["upload", path, "--public"]),
+    await old.run(["upload", path]),
     new RegExp(`Uploaded ${ID}, but the service returned no public link`),
   );
   for (const url of [
@@ -843,7 +849,10 @@ test("files over 50 MiB upload in parts, retrying a failed part, then complete",
     }
     if (req.url === `/u/${token}/complete` && req.method === "POST")
       return reply(
-        { file: { ...metadata, size: content.length, sha256: digest } },
+        {
+          file: { ...metadata, size: content.length, sha256: digest },
+          url: `${origin}/d/${LINK}/large`,
+        },
         201,
       );
     return false;
@@ -853,12 +862,15 @@ test("files over 50 MiB upload in parts, retrying a failed part, then complete",
   await writeFile(path, content);
   const result = await f.run(["upload", path, "--expires", "1h"]);
   assert.equal(result.code, 0, result.stderr);
-  assert.equal(JSON.parse(result.stdout).file.size, content.length);
+  const output = JSON.parse(result.stdout);
+  assert.equal(output.file.size, content.length);
+  assert.equal(output.url, `${f.origin}/d/${LINK}/large`);
   assert.deepEqual(created, {
     name: "large",
     size: content.length,
     sha256: digest,
     retentionSeconds: 3600,
+    public: true,
   });
   assert.deepEqual([...received.keys()].sort(), [1, 2, 3]);
   assert.deepEqual(
