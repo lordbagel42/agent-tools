@@ -1,0 +1,86 @@
+name: files CLI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - packages/files/**
+      - package-lock.json
+      - .github/workflows/files-cli.yml
+  pull_request:
+    paths:
+      - packages/files/**
+      - package-lock.json
+      - .github/workflows/files-cli.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Runs for one ref queue in push order, so an older build never publishes
+# after a newer one and rolls installed copies back.
+concurrency:
+  group: files-cli-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          # The oldest Node the CLI supports, so the bundle is tested there.
+          node-version: "22.12"
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund --workspace @agent-tools/files --include-workspace-root
+      - run: npm run check --workspace @agent-tools/files
+      - run: npm test --workspace @agent-tools/files
+      - run: npm run release --workspace @agent-tools/files
+      - name: Smoke-test the bundle
+        run: |
+          cd packages/files/dist/release
+          FILES_NO_UPDATE=1 node files-*.mjs --version
+          FILES_NO_UPDATE=1 FILES_STATE_DIR="$RUNNER_TEMP/files-state" node files-*.mjs status
+      - uses: actions/upload-artifact@v4
+        with:
+          name: files-cli
+          path: packages/files/dist/release/
+
+  publish:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: files-cli
+          path: release
+      - name: Publish to the files-cli release
+        working-directory: release
+        run: |
+          build="$(jq -r .build manifest.json)"
+          if ! gh release view files-cli >/dev/null 2>&1; then
+            gh release create files-cli --target "$GITHUB_SHA" --latest=false \
+              --title "files CLI" \
+              --notes "Rolling release of the files CLI. Install with: curl -fsSL https://github.com/$GH_REPO/releases/download/files-cli/install.sh | sh"
+          fi
+          gh release upload files-cli install.sh --clobber
+          current="$(gh release download files-cli --pattern manifest.json --output - 2>/dev/null | jq -r .build || true)"
+          if [ "$current" = "$build" ]; then
+            echo "Build $build is already published."
+            exit 0
+          fi
+          # Upload the new build first: clients only see it once the manifest names it.
+          gh release upload files-cli "files-$build.mjs" --clobber
+          gh release upload files-cli manifest.json --clobber
+          # Keep the three newest builds for clients that read an older manifest.
+          gh release view files-cli --json assets \
+            --jq '.assets | map(select(.name | test("^files-[0-9a-f]{12}\\.mjs$"))) | sort_by(.createdAt) | reverse | .[3:] | .[].name' |
+            while read -r old; do gh release delete-asset files-cli "$old" --yes; done
+          echo "Published build $build."

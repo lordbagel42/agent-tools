@@ -7,6 +7,36 @@ ports, launch a browser, or authenticate as a side effect of installation.
 Requires **Node.js >=22.12**, macOS or Linux, a reachable service, and an account
 authorized by that service. The CLI uses Node built-ins only at runtime.
 
+## Install and updates
+
+GitHub Actions bundles the CLI into one file and publishes it to the rolling
+[`files-cli` release](https://github.com/lordbagel42/agent-tools/releases/tag/files-cli)
+on every change to `main`. Install it into `~/.local/bin` (or `FILES_INSTALL_DIR`):
+
+```sh
+curl -fsSL https://github.com/lordbagel42/agent-tools/releases/download/files-cli/install.sh | sh
+```
+
+The installer keeps the bundle at `~/.local/share/agent-tools/files/files.mjs`
+(or under `XDG_DATA_HOME`) and links `files` to it. It refuses to replace any
+other `files`, such as a `tools install files` link. **Release builds update themselves:** while a
+command runs, the CLI checks the release's `manifest.json` (at most every five
+minutes) and, when a new build exists, downloads it, verifies its SHA-256
+against the manifest, and renames it over the installed bundle. The command's
+output is unchanged; the new build runs from the next command, and a note goes
+to stderr. An unreachable GitHub is silent and never fails a command. A build
+that cannot be installed, for example because the directory is read-only, is
+reported as `auto-update skipped`.
+
+- `files update` checks and installs now; `files --version` prints the build.
+- `FILES_NO_UPDATE=1` turns automatic updates off.
+- The update check keeps a timestamp in `~/.cache/agent-tools/files` (macOS:
+  `~/Library/Caches/agent-tools/files`).
+- Updating trusts this repository's GitHub releases, the same as `tools update`
+  trusts its source. The checksum detects corruption, not a compromised release.
+- Source checkouts and `tools install files` copies never update themselves;
+  use Git or `tools update`.
+
 ## Build and run
 
 From the repository root:
@@ -22,7 +52,8 @@ run `node packages/files/src/cli.js`. Build output stays in the package's ignore
 `dist/`; no global installation or deployment is performed by these commands.
 
 ```sh
-files login --server https://files.example.com
+files login                     # https://files.raygen.dev
+files login --server https://files.example.com   # your own deployment
 # Open the printed URL yourself and approve the displayed code.
 files status
 files upload ./report.pdf --expires 24h

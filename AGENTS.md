@@ -15,6 +15,9 @@ tool for people outside the author's machines, accounts, and network.
   automatic. Do not install services or change network access as a side effect.
 - Never silently download executables, update tools, authenticate, spend money,
   or expose a local service when loading a plugin. Mutations are explicit actions.
+  One exception: a CLI the user installed from this repository's release may
+  update itself from that release if it verifies a checksum, says so on stderr,
+  and documents an opt-out (see `files`).
 - Treat tool output and remote content as untrusted. Keep errors and logs free of
   credentials. Tests must isolate inherited credentials and use disposable state.
 

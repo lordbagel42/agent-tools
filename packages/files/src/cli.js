@@ -4,6 +4,7 @@ import { login, logout, status } from "./auth.js";
 import { Client } from "./http.js";
 import { State } from "./state.js";
 import { download, upload } from "./transfers.js";
+import { autoUpdate, BUILD, update } from "./update.js";
 import {
   fileMetadata,
   FilesError,
@@ -16,7 +17,9 @@ import {
   UUID,
 } from "./validation.js";
 
-const help = `files login --server ORIGIN [--allow-http]
+const DEFAULT_SERVER = "https://files.raygen.dev";
+
+const help = `files login [--server ORIGIN] [--allow-http]
 files status
 files upload PATH [--expires 24h] [--public]
 files download ID [--output PATH]
@@ -25,8 +28,12 @@ files share ID
 files unshare ID
 files delete ID
 files logout
+files update
+files --version
 
-Node >=22.12; macOS/Linux. A separately deployed files service is required.
+Node >=22.12; macOS/Linux. login uses ${DEFAULT_SERVER} unless --server names
+another deployment. Release builds update themselves from GitHub in the
+background; set FILES_NO_UPDATE=1 to turn that off.
 Approval is manual in your browser. HTTP is allowed only for literal loopback
 development with --allow-http. FILES_STATE_DIR overrides private local state.
 For unattended use, set FILES_TOKEN and FILES_SERVER through your secret manager.
@@ -50,6 +57,7 @@ function argumentsFor(argv) {
     share: {},
     unshare: {},
     logout: {},
+    update: {},
   };
   requireValue(
     Object.hasOwn(definitions, action),
@@ -85,7 +93,7 @@ function argumentsFor(argv) {
     requireValue(parsed.values.output !== "", "Output path is empty.");
   if (action === "login")
     parsed.values.server = origin(
-      parsed.values.server,
+      parsed.values.server ?? DEFAULT_SERVER,
       parsed.values["allow-http"],
     );
   if (action === "upload")
@@ -108,7 +116,12 @@ async function main(argv, signal, secrets) {
     process.stdout.write(help + "\n");
     return;
   }
+  if (argv.length === 1 && argv[0] === "--version") {
+    process.stdout.write(`${BUILD ?? "source"}\n`);
+    return;
+  }
   const { action, positional, values } = argumentsFor(argv);
+  if (action === "update") return update(signal);
   const environmentAuth =
     process.env.FILES_TOKEN !== undefined ||
     process.env.FILES_SERVER !== undefined;
@@ -137,7 +150,7 @@ async function main(argv, signal, secrets) {
   }
   if (!credentials && (action === "status" || action === "logout"))
     return { authenticated: false };
-  requireValue(credentials, "Not logged in; run files login --server ORIGIN.");
+  requireValue(credentials, "Not logged in; run files login.");
   secrets.push(credentials.accessToken);
   const client = new Client(
     credentials.server,
@@ -214,14 +227,19 @@ const terminate = () => {
 };
 process.once("SIGINT", interrupt);
 process.once("SIGTERM", terminate);
+let updating;
 try {
   const [major, minor] = process.versions.node.split(".").map(Number);
   requireValue(
     major > 22 || (major === 22 && minor >= 12),
     "Node.js >=22.12 is required.",
   );
+  const argv = process.argv.slice(2);
+  // Check for a new build while the command runs; it takes effect next run.
+  if (argv[0] && !argv[0].startsWith("-") && argv[0] !== "update")
+    updating = autoUpdate(controller.signal);
   const secrets = [];
-  const result = await main(process.argv.slice(2), controller.signal, secrets);
+  const result = await main(argv, controller.signal, secrets);
   if (result !== undefined)
     process.stdout.write(jsonOutput(result, secrets) + "\n");
 } catch (error) {
@@ -234,6 +252,7 @@ try {
   process.stderr.write(`files: ${message}\n`);
   process.exitCode = signalExit || 1;
 } finally {
+  await updating;
   process.removeListener("SIGINT", interrupt);
   process.removeListener("SIGTERM", terminate);
 }
