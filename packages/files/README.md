@@ -68,8 +68,12 @@ files delete 1b5b1b96-9572-4fb4-af3a-b08fae1c81c7
 files logout
 ```
 
-- Successful commands emit one JSON object on stdout. Help is plain text. Login
-  instructions and errors go to stderr. Tokens and device secrets are not output.
+- On a terminal, commands print a readable summary: the file ID, its public link
+  when there is one, sizes in KiB/MiB/GiB, and expiry as relative and local time.
+  When stdout is not a terminal, or with `--json`, each successful command emits
+  one JSON object instead, described below; scripts and agents should rely on it.
+  `NO_COLOR` turns off colors. Help is plain text. Login instructions and errors
+  go to stderr. Tokens and device secrets are not output.
 - `status` emits `{ "authenticated": false }` without saved or environment
   credentials, otherwise queries the service. It never prints the raw session response.
 - Upload/download emit `{ "file": { ...metadata } }`; download also includes the

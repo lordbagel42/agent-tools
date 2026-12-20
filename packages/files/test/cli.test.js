@@ -1063,3 +1063,24 @@ test("filesystem root cannot be used as an owner-only state directory", async (t
   const f = await fixture(t);
   failure(await f.run(["status"], { FILES_STATE_DIR: "/" }), /0700/);
 });
+
+test("terminal output escapes controls in server text and uses binary units", async () => {
+  const { render, size } = await import("../src/format.js");
+  const text = render(
+    "upload",
+    {
+      file: {
+        ...metadata,
+        name: "evil\u001b]8;;x\u0007\u202ename.txt",
+        size: 1536,
+      },
+    },
+    { color: false, now: metadata.createdAt },
+  );
+  assert.ok(![..."\u001b\u0007\u202e"].some((char) => text.includes(char)));
+  assert.match(text, /evil\\u001b\]8;;x\\u0007\\u202ename\.txt \(1\.5 KiB\)/);
+  assert.match(text, new RegExp(`ID\\s+${ID}`));
+  assert.match(text, /Expires\s+in 24 hours/);
+  assert.equal(size(1023), "1023 B");
+  assert.equal(size(5 * 1024 ** 3), "5.0 GiB");
+});

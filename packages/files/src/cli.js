@@ -3,6 +3,7 @@ import { parseArgs } from "node:util";
 import { login, logout, status } from "./auth.js";
 import { Client } from "./http.js";
 import { State } from "./state.js";
+import { render } from "./format.js";
 import { download, upload } from "./transfers.js";
 import { autoUpdate, BUILD, update } from "./update.js";
 import {
@@ -30,6 +31,9 @@ files delete ID
 files logout
 files update
 files --version
+
+Every command takes --json. Output is readable text on a terminal and JSON
+when piped or with --json.
 
 Node >=22.12; macOS/Linux. login uses ${DEFAULT_SERVER} unless --server names
 another deployment. Release builds update themselves from GitHub in the
@@ -67,7 +71,7 @@ function argumentsFor(argv) {
   try {
     parsed = parseArgs({
       args,
-      options: definitions[action],
+      options: { ...definitions[action], json: { type: "boolean" } },
       strict: true,
       allowPositionals: true,
       tokens: true,
@@ -108,7 +112,7 @@ function argumentsFor(argv) {
   return { action, positional, values: parsed.values };
 }
 
-async function main(argv, signal, secrets) {
+async function main(argv, signal, secrets, output) {
   if (
     !argv.length ||
     (argv.length === 1 && ["--help", "-h"].includes(argv[0]))
@@ -121,6 +125,8 @@ async function main(argv, signal, secrets) {
     return;
   }
   const { action, positional, values } = argumentsFor(argv);
+  output.action = action;
+  output.json = values.json === true;
   if (action === "update") return update(signal);
   const environmentAuth =
     process.env.FILES_TOKEN !== undefined ||
@@ -239,9 +245,18 @@ try {
   if (argv[0] && !argv[0].startsWith("-") && argv[0] !== "update")
     updating = autoUpdate(controller.signal);
   const secrets = [];
-  const result = await main(argv, controller.signal, secrets);
+  const output = {};
+  const result = await main(argv, controller.signal, secrets, output);
   if (result !== undefined)
-    process.stdout.write(jsonOutput(result, secrets) + "\n");
+    process.stdout.write(
+      (process.stdout.isTTY && !output.json
+        ? render(output.action, result, {
+            color: !process.env.NO_COLOR,
+            secrets,
+            now: Date.now(),
+          })
+        : jsonOutput(result, secrets)) + "\n",
+    );
 } catch (error) {
   // Never print native error messages: they can contain paths, URLs, tokens or bodies.
   const message = controller.signal.aborted
